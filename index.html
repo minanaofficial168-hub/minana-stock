@@ -633,7 +633,7 @@ function demoDb() {
   if (!t) {
     t = {}; Object.keys(CORE.SHEETS).forEach(k => t[k] = []);
     SEED_PRODUCTS.forEach(r => t.Products.push({ barcode: r[0], name: r[1], color: r[2], category: r[3], price: String(r[4]), active: r[5] === false ? 'FALSE' : 'TRUE', image: '' }));
-    t.Staff.push({ name: 'แอดมิน', pin: '1234', role: 'admin', active: 'TRUE' }, { name: 'PC ทดสอบ', pin: '0000', role: 'pc', active: 'TRUE' });
+    t.Staff.push({ name: 'แอดมิน', pin: '1234', role: 'admin', active: 'TRUE' }, { name: 'PC ทดสอบ', pin: '0000', role: 'pc', active: 'TRUE' }, { name: 'เซล ทดสอบ', pin: '1111', role: 'sale', active: 'TRUE' });
     LS.set('ms_demo_db5', t);
     const db0 = demoDb();
     const A = { staff: 'แอดมิน', pin: '1234' };
@@ -774,6 +774,7 @@ async function screenLogin() {
           const r = await api({ action: 'login', staff: who, pin });
           if (!r.ok) { pin = ''; draw(); return toast(r.error); }
           S = { staff: who, pin, role: r.user.role, event_id: null }; LS.set('ms_session', S);
+          if (S.role === 'sale') { location.href = 'sales/'; return; }   // เซลร้านยา → แอปเซล
           screenEvents();
         } catch (e) { pin = ''; draw(); toast('ต่อระบบไม่ได้'); }
         return;
@@ -794,6 +795,7 @@ async function screenEvents() {
   const open = evs.filter(e => e.status === 'open'), closed = evs.filter(e => e.status !== 'open').slice(-10).reverse();
   $('#app').innerHTML = `<div class="wrap" style="padding-top:24px;padding-bottom:40px">
     <div style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0">สวัสดี ${esc(S.staff)}</h2><button class="btn line" onclick="logout()">ออก</button></div>
+    ${S.role === 'admin' ? '<a class="btn line block" href="sales/" style="margin:10px 0 4px">🧭 แอปเซลร้านยา</a>' : ''}
     <p class="muted">เลือกงานที่คุณประจำ – เครื่องนี้จะบันทึกยอดเข้างานนี้เท่านั้น</p>
     <div class="evlist">${open.map(e => `<button data-id="${esc(e.event_id)}"><b>${esc(e.name)}</b><span class="muted small">${esc(e.store)} · ${esc(e.start)} ถึง ${esc(e.end)}</span></button>`).join('') || '<div class="empty">ยังไม่มีงานที่เปิดอยู่' + (S.role === 'admin' ? '<br><br><button class="btn" onclick="S.event_id=null;TAB=\'admin\';newEventSheet()">+ สร้างงานใหม่</button>' : ' – ติดต่อแอดมิน') + '</div>'}</div>
     ${S.role === 'admin' && open.length ? '<button class="btn ghost block" onclick="newEventSheet()">+ สร้างงานใหม่</button>' : ''}
@@ -1308,6 +1310,7 @@ function menuSheet() {
   sheet(`<div class="hd"><h2 style="margin:0">เมนู</h2><button class="btn line" onclick="closeSheet()">ปิด</button></div>
     <button class="btn line block" onclick="closeSheet();loadState()">↻ ดึงข้อมูลล่าสุด</button>
     <button class="btn line block" style="margin-top:8px" onclick="switchEvent()">⇄ เปลี่ยนงาน</button>
+    ${S && S.role === 'admin' ? '<a class="btn line block" style="margin-top:8px" href="sales/">🧭 แอปเซลร้านยา</a>' : ''}
     <button class="btn line block" style="margin-top:8px" onclick="queueSheet()">⏳ รายการรอส่ง (${Q.length})</button>
     <button class="btn line block" style="margin-top:8px" onclick="closeSheet();logout()">ออกจากระบบ</button>
     <p class="small muted" style="margin-top:14px">${API === 'demo' ? 'โหมดทดลอง – ข้อมูลอยู่ในเครื่องนี้ <a href="#" onclick="resetDemo();return false">ล้างข้อมูลทดลอง</a>' : 'เชื่อมต่อ Google Sheet'}</p>`);
@@ -1323,6 +1326,7 @@ function queueSheet() {
 async function resetDemo() { if (await ask('ล้างข้อมูลทดลองทั้งหมด?', { yes: 'ล้าง', danger: true })) { LS.del('ms_demo_db5'); LS.del('ms_queue'); Object.keys(MEM).forEach(k => { if (/^ms_(state|cart)_/.test(k)) delete MEM[k]; }); try { Object.keys(localStorage).filter(k => /^ms_(state|cart)_/.test(k)).forEach(k => localStorage.removeItem(k)); } catch (e) {} location.reload(); } }
 /* ================== start ================== */
 if (!API) screenSetup();
+else if (S && S.role === 'sale') location.replace('sales/');
 else if (S && S.event_id) { CART = LS.get('ms_cart_' + S.event_id, []); screenMain(); syncQueue(); }
 else if (S) screenEvents();
 else screenLogin();

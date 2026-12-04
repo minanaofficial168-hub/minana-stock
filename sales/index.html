@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Minana Field">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="img/icon-192.png">
+<meta name="theme-color" content="#5C80B3">
+<title>Minana Sales Field</title>
+<link rel="preload" href="fonts/LINESeedSansTH_Rg.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="img/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <img class="logo-c" src="img/minana-logo.png" alt="Minana" width="156" height="30">
+    <img class="logo-w" src="img/minana-logo-white.png" alt="Minana" width="156" height="30">
+    <small>SALES FIELD</small>
+  </div>
+  <div class="top-r">
+    <span id="today" class="today"></span>
+    <button id="btnMe" class="me-chip" hidden aria-label="บัญชีและการซิงก์"></button>
+    <button id="btnTeam" class="icon-btn" aria-label="ทีมเซล"><svg viewBox="0 0 24 24"><path d="M9 11a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0 2c3.3 0 7 1.6 7 4v3H2v-3c0-2.4 3.7-4 7-4Zm7.5-2a3.5 3.5 0 1 0-1.6-6.6A6 6 0 0 1 16 8a6 6 0 0 1-1.1 3.5c.5.3 1 .5 1.6.5Zm1.5 2.2c1.6.7 3 1.9 3 3.8v3h-3v-3c0-1.5-.8-2.8-2-3.8Z"/></svg></button>
+    <button id="btnSettings" class="icon-btn" aria-label="ตั้งค่า"><svg viewBox="0 0 24 24"><path d="M12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Zm7.4-2.5a7.6 7.6 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.5 7.5 0 0 0-1.7-1L15 3h-4l-.4 2.6a7.5 7.5 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.6 7.6 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.5 7.5 0 0 0 1.7 1L11 21h4l.4-2.6a7.5 7.5 0 0 0 1.7-1l2.5 1 2-3.5Z"/></svg></button>
+  </div>
+</header>
+
+<main id="view" class="wrap">
+  <p class="loading">กำลังโหลดรายชื่อร้าน…</p>
+</main>
+
+<nav class="tabs" aria-label="เมนูหลัก">
+  <a href="#plan" data-tab="plan"><svg viewBox="0 0 24 24"><path d="M9 4h6v2H9zM5 6h2v14h10V6h2v16H5zM8 11h8v2H8zm0 4h8v2H8z"/></svg><span>แผนวันนี้</span></a>
+  <a href="#shops" data-tab="shops"><svg viewBox="0 0 24 24"><path d="M4 4h16l1 5a3 3 0 0 1-5 2 3 3 0 0 1-4 0 3 3 0 0 1-4 0 3 3 0 0 1-5-2zm1 9h2v6h10v-6h2v8H5z"/></svg><span>ลีด</span></a>
+  <a href="#checkin" data-tab="checkin" class="tab-main"><svg viewBox="0 0 24 24"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7Zm-1 10V9H8V7h3V4h2v3h3v2h-3v3z"/></svg><span>เช็กอิน</span></a>
+  <a href="#map" data-tab="map"><svg viewBox="0 0 24 24"><path d="m9 3 6 2 6-2v16l-6 2-6-2-6 2V5zm1 2.4v12.2l4 1.3V6.7z"/></svg><span>แผนที่</span></a>
+  <a href="#history" data-tab="history"><svg viewBox="0 0 24 24"><path d="M13 3a9 9 0 1 1-8.5 6H7a7 7 0 1 0 6-4V3zm-1 5h2v4.6l3 1.8-1 1.7-4-2.4zM3 3l4 4-4 1z"/></svg><span>สรุปผล</span></a>
+</nav>
+
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-bg" data-close></div>
+  <section class="sheet-card" role="dialog" aria-modal="true">
+    <button class="sheet-x" data-close aria-label="ปิด">×</button>
+    <div id="sheetBody"></div>
+  </section>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script src="js/field-core.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
