@@ -269,3 +269,22 @@ input.qty{width:76px;min-height:44px;text-align:right;font:inherit;font-size:16p
 input.qty.pr{width:88px}
 details.act{margin-top:12px;border-top:1px solid var(--line);padding-top:6px}
 @media(max-width:430px){.me-chip{max-width:110px;padding:0 9px}table.inv.order th:nth-child(2),table.inv.order td:nth-child(2){font-size:12px}input.qty{width:64px}input.qty.pr{width:74px}}
+.tag.lock{background:var(--red-bg);color:var(--red);font-weight:600}
+.tag.mine{background:var(--teal-bg);color:var(--teal);font-weight:600}
+.item.lead.locked{opacity:.62}
+.lockbar{margin:0 0 12px;padding:10px 12px;border-radius:12px;background:var(--red-bg);color:var(--red);font-size:15px;line-height:1.5}
+.lockbar small{color:var(--ink);opacity:.8;font-size:13px}
+
+/* ---------- street map + photos ---------- */
+.lmap{height:62vh;min-height:360px;max-height:680px;border-radius:14px;margin-top:10px;border:1px solid var(--line);z-index:0;background:#e8eef7}
+.lpin{width:30px;height:30px;border-radius:50%;color:#fff;font-weight:700;font-size:14px;display:grid;place-items:center;border:3px solid #fff;box-shadow:0 2px 6px rgba(0,0,0,.35)}
+.lpin.done{opacity:.55}
+.lhq{background:#E9A4B4;color:#2E4A73;font-weight:700;font-size:12px;border-radius:8px;border:2px solid #2E4A73;text-align:center;line-height:18px}
+.lpop{font-family:inherit;display:grid;gap:4px}.lpop b{font-size:15px}.lpop small{color:#667085;font-size:12px}
+.lpop img{width:100%;height:110px;object-fit:cover;border-radius:8px}
+.lpop .btns{margin-top:6px;gap:6px}.lpop .btn{min-height:36px;padding:0 10px;font-size:13px}
+.leaflet-container{font-family:inherit}
+.gallery{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px;margin-top:8px}
+.gallery figure{margin:0}.gallery img{width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:10px;background:var(--line);display:block}
+.gallery figcaption{font-size:12px;color:var(--mute);margin-top:3px}
+.lpin.approx{border-style:dotted;opacity:.85}

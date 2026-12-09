@@ -13,7 +13,8 @@ var FIELD = (function () {
   var SHEETS = {
     FieldShops: ['shop_id', 'name', 'district', 'updated_at', 'staff', 'pstatus', 'owner', 'owner_until', 'next_date', 'data'],
     FieldVisits: ['id', 'ts', 'date', 'staff', 'shop_id', 'shop_name', 'status', 'next_date', 'note', 'data'],
-    FieldConfig: ['key', 'value', 'updated_at', 'staff']
+    FieldConfig: ['key', 'value', 'updated_at', 'staff'],
+    FieldPhotos: ['id', 'ts', 'shop_id', 'visit_id', 'staff', 'file_id', 'url']
   };
   /* คอลัมน์ของชีตเดิม (ใช้ในโหมดทดลองเท่านั้น ของจริงอ่านจาก CORE.SHEETS) */
   var BASE = {
@@ -22,7 +23,8 @@ var FIELD = (function () {
     Ledger: ['ts', 'client_id', 'bill_id', 'location', 'type', 'barcode', 'qty', 'unit_price', 'amount', 'pay', 'staff', 'note']
   };
   var WH = 'WH', PREFIX = 'SHOP:';
-  var ACTIONS = { fieldSync: 1, shopOrder: 1, shopCount: 1 };
+  var ACTIONS = { fieldSync: 1, shopOrder: 1, shopCount: 1, fieldPhoto: 1 };
+  var PHOTO_FOLDER = 'MINANA Field – รูปหน้าร้าน';
 
   function UserError(msg) { var e = new Error(msg); e.userError = true; return e; }
   function num(v) { var n = Number(String(v == null ? '' : v).replace(/,/g, '')); return isFinite(n) ? n : 0; }
@@ -63,6 +65,11 @@ var FIELD = (function () {
   }
   function shopIdOk(id) { id = str(id); if (!id || id.length > 80 || /[\s]/.test(id)) throw UserError('รหัสร้านไม่ถูกต้อง'); return id; }
 
+  /* ช่องที่เป็นของเจ้าของร้าน: เซลคนอื่นเปลี่ยนไม่ได้ (ข้อมูลร้าน เช่น เบอร์ พิกัด ยังแก้ได้) */
+  var PIPE = ['pstatus', 'statusAt', 'nextDate', 'lostReason', 'owner', 'ownerUntil', 'closedBy'];
+  function heldBy(edit, u, today) { return edit && edit.owner && edit.owner !== u.name && str(edit.ownerUntil) >= today ? edit.owner : ''; }
+  function shopEdit(db, id) { var r = db.read('FieldShops').filter(function (x) { return str(x.shop_id) === id; })[0]; return r ? (parse(r.data) || {}).edit || {} : {}; }
+
   /* ---------- บันทึกสถานะร้าน (ใครแก้หลังสุดชนะ แต่สิทธิ์ร้านของคนอื่นที่ยังไม่หมดอายุ เปลี่ยนไม่ได้) ---------- */
   function upsertShops(db, u, list) {
     if (!list || !list.length) return 0;
@@ -73,9 +80,8 @@ var FIELD = (function () {
       var id = shopIdOk(s.id), cur = byId[id], edit = s.edit || {}, at = str(s.updatedAt) || new Date().toISOString();
       if (cur && str(cur.updated_at) > at) return;                       // ของในชีตใหม่กว่า
       var old = cur ? (parse(cur.data) || {}).edit || {} : {};
-      if (u.role !== 'admin' && old.owner && old.owner !== u.name && str(old.ownerUntil) >= today && edit.owner !== old.owner) {
-        edit.owner = old.owner; edit.ownerUntil = old.ownerUntil;       // ร้านติดสิทธิ์คนอื่น
-        if (old.closedBy) edit.closedBy = old.closedBy;
+      if (u.role !== 'admin' && heldBy(old, u, today)) {
+        PIPE.forEach(function (k) { if (old[k] === undefined) delete edit[k]; else edit[k] = old[k]; });   // ร้านติดสิทธิ์คนอื่น: สถานะ/เจ้าของคงเดิม
       }
       var custom = s.custom || (cur ? (parse(cur.data) || {}).custom : null) || null;
       var data = JSON.stringify({ edit: edit, custom: custom });
@@ -141,8 +147,42 @@ var FIELD = (function () {
     return out;
   }
 
+  /* ---------- รูปหน้าร้าน: เก็บใน Google Drive (โหมดทดลองเก็บรูปไว้ในข้อมูลเลย) ---------- */
+  function photoFolder() {
+    var props = PropertiesService.getScriptProperties(), id = props.getProperty('FIELD_PHOTO_FOLDER'), f = null;
+    if (id) { try { f = DriveApp.getFolderById(id); } catch (e) { f = null; } }
+    if (!f) { f = DriveApp.createFolder(PHOTO_FOLDER); props.setProperty('FIELD_PHOTO_FOLDER', f.getId()); }
+    return f;
+  }
+  function savePhoto(name, b64, mime) {
+    if (typeof DriveApp === 'undefined') return '';
+    var file = photoFolder().createFile(Utilities.newBlob(Utilities.base64Decode(b64), mime, name));
+    try { file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW); } catch (e) { /* บัญชีองค์กรบางแห่งห้ามแชร์ลิงก์ – รูปยังเปิดได้เมื่อล็อกอิน Google */ }
+    return file.getId();
+  }
+
   /* ---------- actions ---------- */
   var A = {};
+
+  /* ส่งรูปหน้าร้านจากการเช็กอิน ขึ้น Google Drive ให้ทั้งทีมเห็น */
+  A.fieldPhoto = function (db, p) {
+    var u = auth(db, p);
+    if (u.role !== 'sale' && u.role !== 'admin') throw UserError('บัญชีนี้ไม่ได้ตั้งเป็นเซล');
+    var id = cut(p.id, 60), shop = shopIdOk(p.shop_id);
+    if (!id) throw UserError('ไม่มีรหัสรูป');
+    var m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+\/=]+)$/.exec(str(p.data));
+    if (!m) throw UserError('ไฟล์รูปไม่ถูกต้อง');
+    if (m[2].length > 3000000) throw UserError('รูปใหญ่เกินไป');
+    return db.lock(function () {
+      var dup = db.read('FieldPhotos').filter(function (r) { return str(r.id) === id; })[0];
+      if (dup) return { duplicate: true, url: str(dup.url) };
+      var ts = nowTH();
+      var fileId = savePhoto(shop + '_' + ts.slice(0, 10) + '_' + id + '.jpg', m[2], m[1]);
+      var url = fileId ? 'https://drive.google.com/thumbnail?id=' + fileId + '&sz=w1000' : str(p.data);
+      db.append('FieldPhotos', [{ id: id, ts: ts, shop_id: shop, visit_id: cut(p.visit_id, 60), staff: u.name, file_id: fileId, url: url }]);
+      return { url: url };
+    });
+  };
 
   /* ส่งของที่ค้างในเครื่องขึ้นชีต แล้วรับข้อมูลทั้งทีมกลับไป */
   A.fieldSync = function (db, p) {
@@ -177,7 +217,8 @@ var FIELD = (function () {
       shops: db.read('FieldShops').map(function (r) { var d = parse(r.data) || {}; return { id: str(r.shop_id), updatedAt: str(r.updated_at), edit: d.edit || {}, custom: d.custom || null }; }),
       config: config,
       products: Object.keys(pm).filter(function (b) { return pm[b].active; }).map(function (b) { return pm[b]; }),
-      wh: whOut,
+      photos: db.read('FieldPhotos').map(function (r) { return { id: str(r.id), ts: str(r.ts), shop_id: str(r.shop_id), visit_id: str(r.visit_id), staff: str(r.staff), url: str(r.url) }; }),
+      wh: u.role === 'admin' ? whOut : {},                          // ยอดโกดังให้แอดมินดูเท่านั้น
       inv: shopInventory(ledger)
     };
   };
@@ -191,6 +232,10 @@ var FIELD = (function () {
       var dup = seenClient(ledger, str(p.client_id));
       if (dup) return { duplicate: true, bill_id: str(dup.bill_id) };
       var id = shopIdOk(p.shop_id), kind = p.kind === 'sample' ? 'sample' : 'order', pm = products(db), wh = stockAt(ledger, WH);
+      if (u.role !== 'admin') {
+        var cur = shopEdit(db, id), h = heldBy(cur, u, todayTH());
+        if (h) throw UserError('ร้านนี้เป็นของ ' + h + (str(cur.ownerUntil) === '9999-12-31' ? ' (ลูกค้าถาวร)' : ' ถึง ' + str(cur.ownerUntil)) + ' ลงขายแทนไม่ได้ แจ้งเจ้าของร้านหรือแอดมิน');
+      }
       var items = [];
       (p.items || []).forEach(function (it) {
         var q = Math.round(num(it.qty)), b = str(it.barcode);
@@ -206,7 +251,7 @@ var FIELD = (function () {
       var label = (kind === 'sample' ? 'ตัวอย่าง → ' : 'ส่งร้านยา → ') + cut(p.shop_name || id, 80) + (p.note ? ' · ' + cut(p.note, 120) : '');
       items.forEach(function (it, i) {
         var x = pm[it.barcode];
-        if ((wh[it.barcode] || 0) - it.qty < 0) warnings.push(x.name + ' ' + x.color + ' ในคลังเหลือ ' + (wh[it.barcode] || 0) + ' (ระบบติดลบ)');
+        if (u.role === 'admin' && (wh[it.barcode] || 0) - it.qty < 0) warnings.push(x.name + ' ' + x.color + ' ในคลังเหลือ ' + (wh[it.barcode] || 0) + ' (ระบบติดลบ)');
         rows.push({ ts: ts, client_id: i === 0 ? str(p.client_id) : '', bill_id: bill, location: WH, type: 'XFER_OUT', barcode: it.barcode, qty: -it.qty, unit_price: 0, amount: 0, pay: '', staff: who, note: label });
         rows.push({ ts: ts, client_id: '', bill_id: bill, location: PREFIX + id, type: 'XFER_IN', barcode: it.barcode, qty: it.qty, unit_price: it.price, amount: it.price * it.qty, pay: kind === 'sample' ? 'ตัวอย่าง' : 'ร้านยา', staff: who, note: label });
       });
@@ -268,5 +313,8 @@ function setupField() {
     s.getRange(1, 1, s.getMaxRows(), cols.length).setNumberFormat('@');
     s.setFrozenRows(1);
   });
-  Logger.log('setupField เสร็จแล้ว');
+  /* โฟลเดอร์เก็บรูปหน้าร้านใน Drive (รันครั้งแรกจะขอสิทธิ์ Google Drive) */
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('FIELD_PHOTO_FOLDER')) props.setProperty('FIELD_PHOTO_FOLDER', DriveApp.createFolder('MINANA Field – รูปหน้าร้าน').getId());
+  Logger.log('setupField เสร็จแล้ว · โฟลเดอร์รูป: ' + DriveApp.getFolderById(props.getProperty('FIELD_PHOTO_FOLDER')).getUrl());
 }

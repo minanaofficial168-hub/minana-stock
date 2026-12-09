@@ -12,7 +12,7 @@ const S = {
   filters: { scope: 'auto', district: '', src: 'all', ver: 'all', closed: true, company: true, dup: false, showRemoved: false, q: '', grade: 'all', status: 'all', sort: 'score' },
   shopPage: 40, mapProv: 0, mapDistrict: '', mapMode: 'count', hist: { period: 30, rep: '' },
   checkin: null,
-  conn: null, srv: null, outbox: { visits: [], shops: {}, orders: [], counts: [], config: null }, failed: [], syncing: false, offline: false, syncError: '', lastSync: 0, order: null, lastPrice: {},
+  conn: null, srv: null, outbox: { visits: [], shops: {}, orders: [], counts: [], photos: [], config: null }, failed: [], syncing: false, offline: false, syncError: '', lastSync: 0, order: null, lastPrice: {},
 };
 let shops = [];
 const byId = new Map();
@@ -122,7 +122,8 @@ function rebuild() {
 
 const isClosed = (s) => /^ปิด/.test((s.status || '').trim());
 const isLive = (s) => !s.isRemoved && !isClosed(s) && !s.likelyClosed && !s.company;
-const posOf = (s) => (s.lat != null ? s : centroid[s.district] || null);
+// planning position: GPS/Google first, then the subdistrict centre, then the district centre
+const posOf = (s) => (s.lat != null ? s : s.approxLat != null ? { lat: s.approxLat, lng: s.approxLng } : centroid[s.district] || null);
 
 /* ---------- layer 1 ---------- */
 function scopeShops(scope) {
@@ -331,7 +332,13 @@ function scopeOptions() {
 
 function renderShops() {
   const f = S.filters;
-  const { list, steps } = layer1();
+  let { list, steps } = layer1();
+  let hiddenOthers = 0;
+  if (lockedRep()) {
+    const keep = f.others ? list : list.filter((s) => !otherOwner(s));
+    hiddenOthers = list.filter((s) => otherOwner(s)).length;
+    list = keep;
+  }
   const grades = { A: 0, B: 0, C: 0 };
   const stageCount = { start: 0, talk: 0, cust: 0, park: 0 };
   list.forEach((s) => { grades[s.sc.grade]++; stageCount[s.sc.group]++; });
@@ -371,7 +378,8 @@ function renderShops() {
       <div class="seg scroll-x" id="fGrade">${['all', 'A', 'B', 'C'].map((g) => `<button type="button" data-g="${g}" aria-pressed="${f.grade === g}">${g === 'all' ? 'ทุกเกรด' : g}</button>`).join('')}</div>
       <select id="fSort" aria-label="เรียงตาม" style="width:auto;flex:none"><option value="score">คะแนน</option><option value="next">วันนัด / ตาม</option><option value="reviews">รีวิว</option><option value="sales">ยอดขาย</option><option value="name">ชื่อ</option></select>
     </div>
-    <p class="hint">${fmt(shown.length)} ร้าน</p>
+    <div class="rowx" style="margin-top:8px"><p class="hint" style="margin:0">${fmt(shown.length)} ร้าน</p>
+      ${hiddenOthers ? `<button type="button" class="btn sm" id="fOthers">${f.others ? 'ซ่อนร้านของคนอื่น' : `🔒 ดูร้านของคนอื่น (${fmt(hiddenOthers)})`}</button>` : ''}</div>
     <ul class="list" id="shopList">${shown.slice(0, S.shopPage).map(shopRow).join('') || '<li class="empty">ไม่มีร้านที่ตรงเงื่อนไข</li>'}</ul>
     ${shown.length > S.shopPage ? `<button class="btn block more" id="more">แสดงเพิ่ม (${fmt(shown.length - S.shopPage)} ร้าน)</button>` : ''}
   </div>
@@ -419,6 +427,7 @@ function renderShops() {
   $$('#fGrade button').forEach((b) => b.onclick = () => upd('grade', b.dataset.g));
   $$('#stageBar button').forEach((b) => b.onclick = () => upd('status', b.dataset.stage));
   let qt;
+  if ($('#fOthers')) $('#fOthers').onclick = () => { f.others = !f.others; save.ui(); renderShops(); };
   $('#fQ').oninput = (e) => {
     clearTimeout(qt);
     qt = setTimeout(() => {
@@ -438,7 +447,8 @@ function shopRow(s) {
   const line = [short(s.district) + (s.sub ? ' ' + s.sub : ''), s.phone].filter(Boolean).join(' · ');
   const tags = [statusTag(s), `<span class="tag g${s.sc.grade}t">เกรด ${s.sc.grade} · ${s.sc.total}</span>`];
   const own = ownerOf(s);
-  if (own) tags.push(`<span class="tag own">${esc(repName(own))}</span>`);
+  const mine = own && own === curRep().id;
+  if (own) tags.push(mine ? '<span class="tag mine">ของฉัน</span>' : `<span class="tag lock">🔒 ${esc(repName(own))} · ${esc(ownTxt(s))}</span>`);
   if (s.reviews != null) tags.push(`<span class="tag">${s.reviews} รีวิว</span>`);
   if (a.salesTotal) tags.push(`<span class="tag teal">${baht(a.salesTotal)} ฿</span>`);
   if (s.likelyClosed) tags.push('<span class="tag red">น่าจะปิดแล้ว</span>');
@@ -449,7 +459,7 @@ function shopRow(s) {
   let when = '';
   if (s.sc.next && s.sc.group !== 'start') when = `<span class="${s.sc.due || s.sc.apptToday ? 'due' : ''}">${s.sc.status === 'appt' ? 'นัด' : s.sc.status === 'lost' ? 'ลองใหม่' : s.sc.group === 'cust' ? 'เช็กสต็อก' : 'ตาม'} ${esc(fmtD(s.sc.next))}</span>`;
   else if (a.lastVisit) when = `<span>เข้า ${esc(fmtD(a.lastVisit.slice(0, 10)))}</span>`;
-  return `<li class="item lead" data-shop="${esc(s.id)}"><i class="sn sn-${s.sc.group}">${gi}</i>
+  return `<li class="item lead${own && !mine ? ' locked' : ''}" data-shop="${esc(s.id)}"><i class="sn sn-${s.sc.group}">${gi}</i>
     <div class="main"><div class="nm">${esc(s.name)}</div><div class="meta"><span>${esc(line)}</span></div><div class="meta">${tags.join('')}</div></div>
     <div class="when">${when}</div></li>`;
 }
@@ -476,6 +486,8 @@ const ZONE_COLORS = ['#5C80B3', '#D98A9C', '#2E4A73', '#93B1DA', '#A35A6E', '#7C
 const zoneColor = (z) => ZONE_COLORS[Math.max(0, zones().indexOf(z)) % ZONE_COLORS.length];
 
 function renderMap() {
+  if (canStreetMap() && S.mapView !== 'overview') return renderStreetMap();
+  if (lmap) { lmap.remove(); lmap = null; }
   const g = S.geo[S.mapProv] || S.geo[0];
   const [lon0, lat0, sc] = g.projection;
   const proj = (s) => [300 + (s.lng - lon0) * sc, 180 - (s.lat - lat0) * sc];
@@ -523,7 +535,7 @@ function renderMap() {
 
   view.innerHTML = `
   <div class="card" style="margin-top:0">
-    <h2>${sel ? esc(sel.name) : 'เขตและอำเภอ'}</h2>
+    <div class="rowx"><h2>${sel ? esc(sel.name) : 'เขตและอำเภอ'}</h2>${canStreetMap() ? '<button type="button" class="btn sm" id="mStreet">แผนที่ละเอียด</button>' : ''}</div>
     <p class="sub">${sel ? `${fmt(selShops.length)} ร้าน · ปักหมุดได้ ${fmt(selShops.filter((s) => s.lat != null).length)} ร้าน · แตะหมุดเพื่อดูร้าน` : 'แตะเขตหรืออำเภอเพื่อดูหมุดร้าน · สี่เหลี่ยมชมพู = บริษัท'}</p>
     <div class="grid2">
       <label class="f"><span>จังหวัด</span><select id="mProv">${S.geo.map((p, i) => `<option value="${i}" ${i === S.mapProv ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
@@ -549,6 +561,7 @@ function renderMap() {
     ${g.districts.slice().sort((a, b) => val(b.name) - val(a.name)).map((d) => { const z = zoneOf(d.name); return `<tr data-d="${esc(d.name)}" style="cursor:pointer"><td>${esc(short(d.name))}</td><td class="r num">${fmt(per[d.name]?.n || 0)}</td><td class="r num">${fmt(per[d.name]?.ab || 0)}</td><td>${z ? esc(z.name) : '–'}</td></tr>`; }).join('')}
     </tbody></table></div></div>`}`;
 
+  if ($('#mStreet')) $('#mStreet').onclick = () => { S.mapView = 'street'; renderMap(); };
   $('#mProv').onchange = (e) => { S.mapProv = Number(e.target.value); S.mapDistrict = ''; renderMap(); };
   $$('#mMode button').forEach((b) => b.onclick = () => { S.mapMode = b.dataset.m; save.ui(); renderMap(); });
   $$('[data-d]', view).forEach((p) => p.onclick = () => { S.mapDistrict = p.dataset.d; renderMap(); window.scrollTo(0, 0); });
@@ -632,7 +645,7 @@ function renderCheckin() {
   <div class="card">
     <h2>ร้านค้า</h2>
     ${shop ? `<div class="chosen"><span class="g g${shop.sc.grade}">${shop.sc.grade}</span><div><b>${esc(shop.name)}</b><div class="hint">${esc(short(shop.district))} ${esc(shop.sub)} · ${esc(STATUS[shop.sc.status].label)}${shop.lat == null ? ' · ยังไม่มีพิกัด จะบันทึกจาก GPS ครั้งนี้' : ''}</div></div><button type="button" class="btn sm" id="ciClear">เปลี่ยน</button></div>
-      ${own && own !== rep.id ? `<p class="warn">ร้านนี้เป็นของ ${esc(repName(own))} ถึง ${esc(fmtD(shop.ownerUntil))} บันทึกได้ แต่สิทธิ์ยังเป็นของเจ้าของเดิม</p>` : ''}`
+      ${own && own !== rep.id ? `<p class="warn">🔒 ร้านนี้เป็นของ ${esc(repName(own))} ${esc(ownTxt(shop))}${lockedRep() ? ' · เช็กอินได้เพื่อเก็บประวัติ แต่สถานะร้านจะไม่เปลี่ยน' : ' บันทึกได้ แต่สิทธิ์ยังเป็นของเจ้าของเดิม'}</p>` : ''}`
     : c.isNew ? `
       <div class="grid2">
         <label class="f"><span>ชื่อร้านค้า <span class="req">*</span></span><input id="nName" placeholder="เช่น ร้านยาสุขภาพดี"></label>
@@ -766,11 +779,13 @@ async function submitCheckin() {
   e.type = v.type;
   if (v.traffic != null) e.traffic = v.traffic;
   if (v.location != null) e.location = v.location;
-  e.pstatus = stv.status; e.statusAt = v.ts; e.nextDate = stv.next; e.lostReason = stv.lostReason;
+  const heldByOther = otherOwner(shop);
+  if (!heldByOther) { e.pstatus = stv.status; e.statusAt = v.ts; e.nextDate = stv.next; e.lostReason = stv.lostReason; }
   if (shop && shop.lat == null && v.lat != null) { e.lat = v.lat; e.lng = v.lng; e.gpsFrom = v.id; e.verified = true; }
-  if (shop) applyOwnership(e, shop, repId, stv.status);
+  if (shop && !heldByOther) applyOwnership(e, shop, repId, stv.status);
   await Promise.all([save.visits(), save.edits()]);
   if (isConn()) {
+    if (c.photo) S.outbox.photos.push({ id: v.id, shopId, ts: v.ts });
     queueVisit(v);
     const counts = $$('[data-cc]').filter((el) => el.value !== '').map((el) => ({ barcode: el.dataset.cc, counted: Math.max(0, Math.round(Number(el.value) || 0)) }));
     if (counts.length && shop) queueCount(shop, counts);
@@ -778,7 +793,7 @@ async function submitCheckin() {
   }
   S.rep = repId; save.ui();
   rebuild();
-  toast('บันทึกแล้ว · ' + STATUS[stv.status].label);
+  toast(heldByOther ? 'บันทึกการเข้าเยี่ยมแล้ว · สถานะร้านยังเป็นของ ' + repName(heldByOther) : 'บันทึกแล้ว · ' + STATUS[stv.status].label);
   S.checkin = blankCheckin();
   renderCheckin();
   openShop(shopId);
@@ -1003,12 +1018,14 @@ function openShop(id) {
   openSheet(`
     <h2>${esc(s.name)}</h2>
     <p class="sub">${esc(short(s.district))} ${esc(s.sub)}</p>
+    ${otherOwner(s) ? `<p class="lockbar">🔒 ร้านของ <b>${esc(repName(otherOwner(s)))}</b> ${esc(ownTxt(s))}<br><small>เช็กอินและนับสต๊อกได้ แต่เปลี่ยนสถานะและลงขายไม่ได้ ถ้าจำเป็นให้แจ้งเจ้าของร้านหรือแอดมิน</small></p>` : ''}
     <div class="btns" style="margin-top:0">
       <button class="btn pri" id="sCheck">เช็กอินร้านนี้</button>
-      <a class="btn" href="${esc(mapsUrl(s))}" target="_blank" rel="noopener">นำทาง</a>
+      <a class="btn" href="${esc(dirUrl(s))}" target="_blank" rel="noopener">นำทาง</a>
       ${s.phone ? `<a class="btn" href="tel:${esc(s.phone.replace(/[^\d+]/g, ''))}">โทร ${esc(s.phone)}</a>` : ''}
       ${s.web ? `<a class="btn" href="${esc(s.web)}" target="_blank" rel="noopener">เว็บไซต์ / LINE</a>` : ''}
     </div>
+    ${photoCard(s)}
 
     <div class="card">
       <div class="rowx"><h2>สถานะการขาย</h2>${statusTag(s)}</div>
@@ -1019,10 +1036,10 @@ function openShop(id) {
         ${s.lostReason && s.sc.status === 'lost' ? `<dt>เหตุผล</dt><dd>${esc(s.lostReason)}</dd>` : ''}
         ${s.closedBy ? `<dt>ปิดการขายโดย</dt><dd>${esc(repName(s.closedBy))}</dd>` : ''}
       </dl>
-      <details><summary class="sum">เปลี่ยนสถานะโดยไม่เช็กอิน</summary>
+      ${otherOwner(s) ? '' : `<details><summary class="sum">เปลี่ยนสถานะโดยไม่เช็กอิน</summary>
         ${statusPicker('ss', stState.status, s.sc.next, s.lostReason)}
         <div class="btns"><button class="btn dark" id="ssSave">บันทึกสถานะ</button></div>
-      </details>
+      </details>`}
     </div>
 
     <div class="card"><div style="display:flex;gap:12px;align-items:center;margin-bottom:12px">
@@ -1063,10 +1080,11 @@ function openShop(id) {
         ${x.hasPhoto ? `<img class="photo-prev" data-photo="${esc(x.id)}" alt="รูปหน้าร้าน">` : ''}</div></li>`).join('') || '<li class="empty">ยังไม่เคยเข้าเยี่ยม</li>'}</ul>
     </div>`);
 
-  $$('[data-photo]').forEach(async (img) => { const src = await store.getPhoto(img.dataset.photo); if (src) img.src = src; else img.remove(); });
+  const srvPh = new Map((S.srv?.photos || []).map((p) => [p.visit_id, p.url]));
+  $$('[data-photo]').forEach(async (img) => { const src = (await store.getPhoto(img.dataset.photo)) || srvPh.get(img.dataset.photo); if (src) { img.referrerPolicy = 'no-referrer'; img.src = src; } else img.closest('figure') ? img.closest('figure').remove() : img.remove(); });
   $('#sCheck').onclick = () => { closeSheet(); goCheckin(id); };
   bindStatusPicker('ss', stState);
-  $('#ssSave').onclick = async () => {
+  if ($('#ssSave')) $('#ssSave').onclick = async () => {
     const r = readStatus('ss', stState);
     if (r.error) { toast(r.error); return; }
     const e = (S.edits[id] ||= {});
@@ -1270,14 +1288,37 @@ function provinceAt(p) {
 // Settings the whole team shares (admin edits, everyone receives on sync).
 const SHARED = ['mode', 'claimDays', 'outOfZone', 'focusZones', 'zones', 'revisitDays', 'planSize', 'freeRadiusKm', 'weights', 'gradeB', 'hq'];
 const isConn = () => !!S.conn;
+// shop is held by another rep (shared system, non-admin): may check in, may not change status or sell
+const otherOwner = (s) => { const o = s && ownerOf(s); return o && lockedRep() && o !== S.conn.staff ? o : null; };
+const ownTxt = (s) => (s.ownerUntil === '9999-12-31' ? 'ลูกค้าถาวร' : 'ถึง ' + fmtD(s.ownerUntil));
 const isAdminConn = () => !!S.conn && S.conn.role === 'admin';
 const lockedRep = () => !!S.conn && S.conn.role !== 'admin';
 const saveOutbox = () => store.set('outbox', S.outbox);
-const pendingCount = () => S.outbox.visits.length + Object.keys(S.outbox.shops).length + S.outbox.orders.length + S.outbox.counts.length + (S.outbox.config ? 1 : 0);
+const pendingCount = () => S.outbox.visits.length + Object.keys(S.outbox.shops).length + S.outbox.orders.length + S.outbox.counts.length + S.outbox.photos.length + (S.outbox.config ? 1 : 0);
 const prodOf = (b) => (S.srv?.products || []).find((p) => p.barcode === b) || { barcode: b, name: b, color: '', category: '', price: 0 };
 const isDiaper = (p) => /ผ้าอ้อม/.test(p.category + ' ' + p.name);
 const unitOf = (p) => (isDiaper(p) ? 'แพ็ค' : 'ชิ้น');
 const prodLabel = (p) => (p.name + ' ' + (p.color || '')).trim();
+
+// newest photo per shop, from the shared Drive folder
+function latestPhotos() {
+  const m = new Map();
+  for (const p of (S.srv?.photos || []).slice().sort((a, b) => (a.ts < b.ts ? 1 : -1))) if (!m.has(p.shop_id)) m.set(p.shop_id, p.url);
+  return m;
+}
+function photoCard(s) {
+  const list = isConn() ? (S.srv?.photos || []).filter((p) => p.shop_id === s.id).sort((a, b) => (a.ts < b.ts ? 1 : -1)) : [];
+  const pend = isConn() ? S.outbox.photos.filter((j) => j.shopId === s.id) : [];
+  return `<div class="card"><h2>รูปหน้าร้าน</h2>
+    ${list.length || pend.length ? `<div class="gallery">
+      ${pend.map((j) => `<figure><img data-photo="${esc(j.id)}" alt="รูปหน้าร้าน รอส่ง"><figcaption>รอส่งขึ้นระบบ</figcaption></figure>`).join('')}
+      ${list.slice(0, 6).map((p) => `<figure><a href="${esc(p.url.startsWith('data:') ? '#' : p.url.replace('/thumbnail?id=', '/file/d/').replace(/&sz=.*$/, '/view'))}" target="_blank" rel="noopener"><img src="${esc(p.url)}" alt="รูปหน้าร้าน" loading="lazy" referrerpolicy="no-referrer"></a><figcaption>${esc(fmtD(p.ts.slice(0, 10)))} · ${esc(p.staff)}</figcaption></figure>`).join('')}
+    </div>` : `<p class="sub">${isConn() ? 'ยังไม่มีรูป ถ่ายได้ตอนเช็กอิน แล้วทั้งทีมจะเห็น' : 'ถ่ายรูปได้ตอนเช็กอิน'}</p>`}
+    <div class="btns">
+      <a class="btn sm" href="${esc(mapsUrl(s))}" target="_blank" rel="noopener">รูปและรีวิวบน Google Maps</a>
+      ${s.lat != null ? `<a class="btn sm" href="${esc(streetViewUrl(s))}" target="_blank" rel="noopener">Street View หน้าร้าน</a>` : ''}
+    </div></div>`;
+}
 
 function touchShop(id) {
   if (!isConn()) return;
@@ -1317,10 +1358,22 @@ async function syncNow() {
         try { r = await cloud.call(S.conn, job.payload); } catch (e) { offline = true; break; }
         S.outbox[kind] = S.outbox[kind].filter((x) => x !== job);
         if (!r.ok) { S.failed.push({ ...job, error: r.error }); toast('ส่งไม่ผ่าน: ' + r.error); }
-        else if (r.warnings && r.warnings.length) toast('⚠️ ' + r.warnings[0]);
+        else if (r.warnings && r.warnings.length && isAdminConn()) toast('⚠️ ' + r.warnings[0]);   // warehouse figures are for admin only
         await saveOutbox();
       }
       if (offline) break;
+    }
+    if (!offline) {
+      for (const job of S.outbox.photos.slice()) {
+        const data = await store.getPhoto(job.id);
+        let r = null;
+        if (data) {
+          try { r = await cloud.call(S.conn, { action: 'fieldPhoto', id: job.id, visit_id: job.id, shop_id: job.shopId, data }); } catch (e) { offline = true; break; }
+        }
+        S.outbox.photos = S.outbox.photos.filter((x) => x !== job);
+        if (r && !r.ok) { S.failed.push({ label: 'รูป ' + (byId.get(job.shopId)?.name || job.shopId), error: r.error }); toast('ส่งรูปไม่ผ่าน: ' + r.error); }
+        await saveOutbox();
+      }
     }
     if (!offline) {
       const visits = S.outbox.visits.slice();
@@ -1352,7 +1405,7 @@ async function syncNow() {
 }
 
 async function applyServer(r) {
-  S.srv = { me: r.me, staff: r.staff, products: r.products, wh: r.wh || {}, inv: r.inv || {}, at: r.server_time };
+  S.srv = { me: r.me, staff: r.staff, products: r.products, wh: r.wh || {}, inv: r.inv || {}, photos: r.photos || [], at: r.server_time };
   const st = S.settings;
   const cfg = r.config || {};
   if (cfg.settings) SHARED.forEach((k) => { if (cfg.settings[k] !== undefined && cfg.settings[k] !== null) st[k] = cfg.settings[k]; });
@@ -1431,11 +1484,11 @@ function openAccount() {
       <dl class="kv" style="margin:8px 0">
         <dt>สถานะ</dt><dd>${S.syncing ? 'กำลังซิงก์…' : S.syncError ? 'ผิดพลาด: ' + esc(S.syncError) : S.offline ? 'ออฟไลน์ จะส่งเองเมื่อมีเน็ต' : 'ปกติ'}</dd>
         <dt>ซิงก์ล่าสุด</dt><dd>${S.lastSync ? esc(fmtDT(new Date(S.lastSync).toISOString())) : '–'}</dd>
-        <dt>รอส่ง</dt><dd>${n ? `${n} รายการ (เช็กอิน ${S.outbox.visits.length} · สถานะร้าน ${Object.keys(S.outbox.shops).length} · ส่งของ ${S.outbox.orders.length} · นับสต๊อก ${S.outbox.counts.length})` : 'ไม่มี'}</dd>
+        <dt>รอส่ง</dt><dd>${n ? `${n} รายการ (เช็กอิน ${S.outbox.visits.length} · สถานะร้าน ${Object.keys(S.outbox.shops).length} · ส่งของ ${S.outbox.orders.length} · นับสต๊อก ${S.outbox.counts.length} · รูป ${S.outbox.photos.length})` : 'ไม่มี'}</dd>
       </dl>
       ${S.failed.length ? `<p class="warn">ส่งไม่ผ่าน ${S.failed.length} รายการ: ${S.failed.map((f) => esc(f.label + ' – ' + f.error)).join(' · ')}</p><button class="btn sm" id="accClearFail">ล้างรายการที่ส่งไม่ผ่าน</button>` : ''}
       <div class="btns"><button class="btn pri" id="accSync">ซิงก์ตอนนี้</button></div>
-      <p class="hint">รูปหน้าร้านเก็บในเครื่องที่ถ่ายเท่านั้น ไม่ได้ส่งขึ้นชีต</p>
+      <p class="hint">รูปหน้าร้านส่งขึ้น Google Drive ของบริษัท ทั้งทีมเห็นในหน้าร้าน</p>
     </div>
     <div class="btns">
       ${S.conn.role === 'admin' ? '<a class="btn" href="../">ไปแอปบูธ / คลัง</a>' : ''}
@@ -1461,7 +1514,6 @@ function invCard(s) {
   const perWeek = days >= 3 ? soldAll / days * 7 : 0;   // too few days → a weekly rate would mislead
   const o = S.order && S.order.shopId === s.id ? S.order : (S.order = { shopId: s.id, kind: 'order', all: false });
   const prods = (S.srv?.products || []).filter((p) => o.all ? p.price > 0 || isDiaper(p) : isDiaper(p));
-  const wh = S.srv?.wh || {};
   const orders = inv ? inv.orders : [];
   return `
     <div class="card" id="invCard"><h2>สินค้า Minana ที่ร้าน</h2>
@@ -1471,13 +1523,13 @@ function invCard(s) {
       <p class="hint">${inv.lastCount ? `นับล่าสุด ${esc(fmtD(inv.lastCount.slice(0, 10)))}${perWeek ? ` · ขายออกเฉลี่ย ${perWeek.toFixed(1)} ต่อสัปดาห์` : ''}` : 'ยังไม่เคยนับสต๊อกที่ร้าน "ขายออก" จะขึ้นหลังนับครั้งแรก'}</p>` : `<p class="sub">ยังไม่เคยส่งสินค้าให้ร้านนี้</p>`}
       ${pend.length || pendC.length ? `<p class="warn">รอส่งขึ้นระบบ ${pend.length + pendC.length} รายการ (ส่งเองเมื่อมีเน็ต)</p>` : ''}
 
-      <details class="act" ${!lines.length ? 'open' : ''}><summary class="sum">ส่งสินค้า / ตัวอย่างให้ร้าน</summary>
+      ${otherOwner(s) ? `<p class="hint">🔒 ลงขาย / ให้ตัวอย่างได้เฉพาะ ${esc(repName(otherOwner(s)))} หรือแอดมิน</p>` : `<details class="act" ${!lines.length ? 'open' : ''}><summary class="sum">ส่งสินค้า / ตัวอย่างให้ร้าน</summary>
         <div class="seg" id="oKind" style="margin:8px 0">
           <button type="button" data-k="order" aria-pressed="${o.kind === 'order'}">ขาย (ร้านสั่ง)</button>
           <button type="button" data-k="sample" aria-pressed="${o.kind === 'sample'}">ตัวอย่าง (ฟรี)</button>
         </div>
-        <table class="inv order"><thead><tr><th>สินค้า</th><th class="r">คลังเหลือ</th><th class="r">จำนวน</th>${o.kind === 'order' ? '<th class="r">ราคา/หน่วย</th>' : ''}</tr></thead><tbody>
-        ${prods.map((p) => `<tr><td>${esc(prodLabel(p))}<small>${unitOf(p)}</small></td><td class="r num ${(wh[p.barcode] || 0) <= 0 ? 'low' : ''}">${fmt(wh[p.barcode] || 0)}</td>
+        <table class="inv order"><thead><tr><th>สินค้า</th><th class="r">จำนวน</th>${o.kind === 'order' ? '<th class="r">ราคา/หน่วย</th>' : ''}</tr></thead><tbody>
+        ${prods.map((p) => `<tr><td>${esc(prodLabel(p))}<small>${unitOf(p)}</small></td>
           <td class="r"><input class="qty" type="number" min="0" step="1" inputmode="numeric" data-oq="${esc(p.barcode)}" placeholder="0"></td>
           ${o.kind === 'order' ? `<td class="r"><input class="qty pr" type="number" min="0" step="0.01" inputmode="decimal" data-op="${esc(p.barcode)}" value="${esc((S.lastPrice || {})[p.barcode] ?? p.price)}"></td>` : ''}</tr>`).join('')}
         </tbody></table>
@@ -1487,9 +1539,9 @@ function invCard(s) {
           <label class="f"><span>เซลเจ้าของออเดอร์</span><select id="oRep">${reps().map((r) => `<option value="${esc(r.id)}" ${r.id === curRep().id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>` : ''}
           <label class="f"><span>หมายเหตุ / เลขบิล</span><input id="oNote" placeholder="เช่น เลขใบส่งของ"></label>
         </div>
-        <p class="hint">บันทึกแล้วสต๊อกคลังลดทันที และสินค้าไปอยู่ในสต๊อกของร้านนี้</p>
+        <p class="hint">คลังจะเช็กของและจัดส่งให้ร้าน สินค้าจะไปอยู่ในสต๊อกของร้านนี้</p>
         <div class="btns"><button type="button" class="btn pri" id="oSave">${o.kind === 'order' ? 'บันทึกการขาย' : 'บันทึกการให้ตัวอย่าง'}</button></div>
-      </details>
+      </details>`}
 
       ${lines.some((l) => l.stock > 0 || l.delivered > 0) ? `<details class="act"><summary class="sum">นับสต๊อกที่ร้าน</summary>
         <p class="hint">กรอกเฉพาะที่นับ ส่วนที่หายไปจากที่ส่ง = ร้านขายออก</p>
@@ -1508,8 +1560,8 @@ function bindInvCard(s) {
   if (!$('#invCard')) return;
   const keepScroll = () => { const el = $('.sheet-card'); const y = el ? el.scrollTop : 0; openShop(s.id); requestAnimationFrame(() => { const e2 = $('.sheet-card'); if (e2) e2.scrollTop = y; }); };
   $$('#oKind button').forEach((b) => b.onclick = () => { S.order.kind = b.dataset.k; keepScroll(); });
-  $('#oAll').onclick = () => { S.order.all = !S.order.all; keepScroll(); };
-  $('#oSave').onclick = async () => {
+  if ($('#oAll')) $('#oAll').onclick = () => { S.order.all = !S.order.all; keepScroll(); };
+  if ($('#oSave')) $('#oSave').onclick = async () => {
     const kind = S.order.kind;
     const items = $$('[data-oq]').map((el) => {
       const b = el.dataset.oq;
@@ -1570,6 +1622,111 @@ function ciCountCard(shop) {
   return `<div class="card"><h2>นับสต๊อก Minana ที่ร้าน</h2><p class="sub">ไม่บังคับ กรอกเฉพาะที่นับ แอปจะคิดยอดที่ร้านขายออกให้</p>
     <table class="inv"><tbody>${lines.map((b) => { const p = prodOf(b); return `<tr><td>${esc(prodLabel(p))}<small>ระบบเหลือ ${fmt(inv.stock[b] || 0)} ${unitOf(p)}</small></td><td class="r"><input class="qty" type="number" min="0" step="1" inputmode="numeric" id="ciCnt-${esc(b)}" data-cc="${esc(b)}" placeholder="นับได้"></td></tr>`; }).join('')}</tbody></table></div>`;
 }
+
+/* ---------- street map (OpenStreetMap via Leaflet) ---------- */
+let lmap = null;
+const isFramed = () => { try { return window.self !== window.top; } catch (e) { return true; } };
+const canStreetMap = () => !!window.L && !isFramed();
+// real GPS / Google position first, otherwise the subdistrict centre (approximate)
+const mapPos = (s) => (s.lat != null ? { lat: s.lat, lng: s.lng, approx: false } : s.approxLat != null ? { lat: s.approxLat, lng: s.approxLng, approx: true } : null);
+const GROUP_COLOR = { start: '#8a94a3', talk: '#7b61c4', cust: '#2E4A73', park: '#c27c0e' };
+
+function renderStreetMap() {
+  if (lmap) { lmap.remove(); lmap = null; }
+  const rep = curRep();
+  const show = S.mapShow || 'plan';
+  const plan = planFor(rep);
+  const planIds = new Map(plan.map((s, i) => [s.id, i + 1]));
+  let base;
+  if (show === 'plan') base = plan;
+  else if (show === 'mine') base = shops.filter((s) => isLive(s) && (responsible(s) === rep.id || ownerOf(s) === rep.id));
+  else {
+    base = layer1().list;
+    if (lockedRep() && !S.filters.others) base = base.filter((s) => !otherOwner(s));
+  }
+  const withPos = base.filter((s) => mapPos(s));
+  const noPos = base.length - withPos.length;
+  const nApprox = withPos.filter((s) => s.lat == null).length;
+  const photoOf = latestPhotos();
+
+  view.innerHTML = `
+  <div class="card tight" style="margin-top:0">
+    <div class="rowx">
+      <div class="seg scroll-x" id="smShow">${[['plan', 'แผนวันนี้'], ['mine', 'ของฉัน'], ['all', 'ทุกร้าน']].map(([k, l]) => `<button type="button" data-k="${k}" aria-pressed="${show === k}">${l}</button>`).join('')}</div>
+      <button type="button" class="btn sm" id="smOverview">ภาพรวม</button>
+    </div>
+    <div id="lmap" class="lmap"></div>
+    <div class="rowx" style="margin-top:8px">
+      <p class="hint" style="margin:0">ปักหมุด ${fmt(withPos.length)} ร้าน${nApprox ? ` · ${fmt(nApprox)} ร้านเป็นตำแหน่งโดยประมาณ (กลางตำบล) เช็กอินด้วย GPS แล้วจะได้ตำแหน่งจริง` : ''}${noPos ? ` · ไม่มีพิกัด ${fmt(noPos)} ร้าน` : ''}</p>
+      <button type="button" class="btn sm" id="smMe" style="flex:none">📍 ฉัน</button>
+    </div>
+    <div class="legend">${GROUPS.map((g, i) => `<span><i style="background:${GROUP_COLOR[g.key]}"></i>${i + 1} ${esc(g.label)}</span>`).join('')}<span><i style="background:#fff;border:2px dashed #D46F88"></i>ร้านของคนอื่น</span>${nApprox ? '<span><i style="background:#c9d0da;border:2px dotted #2E4A73"></i>ตำแหน่งโดยประมาณ</span>' : ''}</div>
+    ${nApprox ? '<p class="hint" style="margin-top:4px">ตำแหน่งกลางตำบล: OpenGISData-Thailand (CC BY 4.0)</p>' : ''}
+  </div>
+  ${show === 'plan' && noPos ? `<div class="card"><h2>ในแผนแต่ยังไม่มีพิกัด</h2><ul class="list">${plan.filter((s) => !mapPos(s)).map(shopRow).join('')}</ul></div>` : ''}`;
+
+  $$('#smShow button').forEach((b) => b.onclick = () => { S.mapShow = b.dataset.k; S.mapCenter = null; renderStreetMap(); });
+  $('#smOverview').onclick = () => { S.mapView = 'overview'; renderMap(); };
+  bindShopClicks();
+
+  const m = L.map('lmap', { preferCanvas: true, zoomControl: true, attributionControl: true });
+  lmap = m;
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a>' }).addTo(m);
+  const pts = [];
+  for (const s of withPos) {
+    const P = mapPos(s);
+    const no = planIds.get(s.id);
+    const other = !!(ownerOf(s) && ownerOf(s) !== rep.id);
+    const done = visitedToday(s.id);
+    const col = GROUP_COLOR[s.sc.group] || '#8a94a3';
+    let mk;
+    if (show === 'plan' && no) {
+      mk = L.marker([P.lat, P.lng], { icon: L.divIcon({ className: '', html: `<div class="lpin${done ? ' done' : ''}${P.approx ? ' approx' : ''}" style="background:${col}">${done ? '✓' : no}</div>`, iconSize: [30, 30], iconAnchor: [15, 15] }) });
+    } else {
+      mk = L.circleMarker([P.lat, P.lng], { radius: other ? 6 : 8, color: other ? '#D46F88' : P.approx ? '#2E4A73' : '#fff', weight: 2, dashArray: other ? '3 3' : P.approx ? '2 3' : null, fillColor: other ? '#fff' : col, fillOpacity: other ? 0.6 : P.approx ? 0.55 : 0.95 });
+    }
+    const ph = photoOf.get(s.id);
+    mk.bindPopup(`<div class="lpop">${ph ? `<img src="${esc(ph)}" alt="รูปหน้าร้าน" loading="lazy">` : ''}
+      <b>${esc(s.name)}</b><small>${esc(STATUS[s.sc.status].label)} · เกรด ${s.sc.grade}${ownerOf(s) ? ' · ' + (other ? '🔒 ' : '') + esc(repName(ownerOf(s))) : ''}</small>
+      ${P.approx ? `<small>📍 ตำแหน่งโดยประมาณ (กลาง${esc(s.sub || 'ตำบล')})</small>` : ''}
+      <div class="btns"><button class="btn sm pri" data-open="${esc(s.id)}">ดูร้าน</button><a class="btn sm" href="${esc(dirUrl(s))}" target="_blank" rel="noopener">นำทาง</a></div></div>`, { maxWidth: 240 });
+    mk.addTo(m);
+    pts.push([P.lat, P.lng]);
+  }
+  if (show === 'plan') {
+    const st = startPoint(rep);
+    const line = plan.filter((s) => mapPos(s) && !visitedToday(s.id)).map((s) => { const P = mapPos(s); return [P.lat, P.lng]; });
+    if (st && st.lat != null) line.unshift([st.lat, st.lng]);
+    if (line.length > 1) L.polyline(line, { color: '#5C80B3', weight: 3, opacity: 0.7, dashArray: '6 6' }).addTo(m);
+  }
+  if (S.settings.hq) {
+    L.marker([S.settings.hq.lat, S.settings.hq.lng], { icon: L.divIcon({ className: '', html: '<div class="lhq">บริษัท</div>', iconSize: [52, 22], iconAnchor: [26, 11] }) }).addTo(m);
+  }
+  let meMk = null;
+  const showMe = (p) => {
+    if (meMk) meMk.remove();
+    meMk = L.circleMarker([p.lat, p.lng], { radius: 9, color: '#fff', weight: 3, fillColor: '#1a73e8', fillOpacity: 1 }).addTo(m).bindPopup('ตำแหน่งของฉัน');
+  };
+  if (S.myPos && S.myPos.date === today()) showMe(S.myPos);
+  if (S.mapCenter) m.setView(S.mapCenter.c, S.mapCenter.z);
+  else if (pts.length) m.fitBounds(pts, { padding: [24, 24], maxZoom: 15 });
+  else if (S.myPos) m.setView([S.myPos.lat, S.myPos.lng], 14);
+  else if (S.settings.hq) m.setView([S.settings.hq.lat, S.settings.hq.lng], 12);
+  else m.setView([13.88, 100.55], 10);
+  m.on('moveend', () => { S.mapCenter = { c: m.getCenter(), z: m.getZoom() }; });
+  m.on('popupopen', (e) => {
+    const b = e.popup.getElement().querySelector('[data-open]');
+    if (b) b.onclick = () => openShop(b.dataset.open);
+  });
+  $('#smMe').onclick = () => locate((p) => { S.myPos = { ...p, date: today() }; save.ui(); showMe(S.myPos); m.setView([p.lat, p.lng], 16); });
+  setTimeout(() => m.invalidateSize(), 50);
+}
+
+function dirUrl(s) {
+  if (s.lat == null) return mapsUrl(s);
+  return `https://www.google.com/maps/dir/?api=1&destination=${s.lat},${s.lng}${s.placeId ? '&destination_place_id=' + encodeURIComponent(s.placeId) : ''}&travelmode=driving`;
+}
+const streetViewUrl = (s) => `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${s.lat},${s.lng}`;
 
 /* ---------- routing ---------- */
 const VIEWS = { plan: renderPlan, shops: renderShops, map: renderMap, checkin: renderCheckin, history: renderHistory };
@@ -1634,7 +1791,7 @@ async function boot() {
       await store.set('preConnectBackup', { at: new Date().toISOString(), visits, sales, custom, edits, settings });
       await store.set('connectedOnce', true);
     }
-    S.outbox = Object.assign({ visits: [], shops: {}, orders: [], counts: [], config: null }, await store.get('outbox', null) || {});
+    S.outbox = Object.assign({ visits: [], shops: {}, orders: [], counts: [], photos: [], config: null }, await store.get('outbox', null) || {});
     S.srv = await store.get('srv', null);
     S.sales = salesFromServer();
   }
